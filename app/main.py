@@ -27,10 +27,11 @@ def create_app(
 ) -> FastAPI:
     """Build the application. `transport` lets tests replace the provider with a fake."""
     settings = settings or Settings.from_env()
+    # At build time rather than in the lifespan, so uvicorn's startup lines are JSON too.
+    configure_logging(settings.log_level)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        configure_logging(settings.log_level)
         # One pooled client shared by the AI and notify calls.
         client = httpx.AsyncClient(
             base_url=settings.provider_base_url,

@@ -306,3 +306,16 @@ async def test_lifespan_starts_and_stops_cleanly(provider: FakeProvider) -> None
     finally:
         root.handlers[:] = handlers
         root.setLevel(level)
+
+
+def test_create_app_installs_json_logging_before_startup(provider: FakeProvider) -> None:
+    # Uvicorn logs its startup lines before the lifespan runs; they must be JSON too.
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    try:
+        root.handlers[:] = [h for h in handlers if not isinstance(h.formatter, JsonFormatter)]
+        create_app(SETTINGS, transport=httpx.MockTransport(provider))
+        assert any(isinstance(h.formatter, JsonFormatter) for h in root.handlers)
+    finally:
+        root.handlers[:] = handlers
+        root.setLevel(level)
