@@ -41,7 +41,8 @@ $env:PROVIDER_BASE_URL = "http://localhost:3001"   # this is also the default
 ```
 
 All settings are environment variables named after the fields of
-[`Settings`](app/notifier/config.py) (`EXTRACTION_CONCURRENCY`, `NOTIFY_RATE_LIMIT`, `LOG_LEVEL`, ...).
+[`Settings`](app/notifier/config.py) (`EXTRACTION_CONCURRENCY`, `NOTIFY_RATE_LIMIT`, `NOTIFY_MAX_RATE_LIMITED`,
+`LOG_LEVEL`, ...).
 Invalid values fail at startup.
 
 ## API contract
@@ -202,8 +203,9 @@ returns one of:
 
 1. **Classify plain text** ([`classify.py`](app/notifier/guardrails/classify.py)). Empty output is `Retry`.
    Text containing `{` goes on to parsing. "I cannot / unable to identify ..." is a deterministic
-   inability, `Reject(missing_recipient | missing_type | cannot_process)`. Apologies, policy or "flagged"
-   language are a stochastic refusal, `Retry(refusal)`.
+   inability only when it names the missing field: `Reject(missing_recipient)` for destination/recipient,
+   `Reject(missing_type)` for type. Any other inability ("I cannot process this request", "... due to content
+   policy"), apologies, policy or "flagged" language are a stochastic refusal, `Retry(refusal)`.
 2. **Strip Markdown fences**: the first fenced block containing an object; an unclosed fence runs to the end.
 3. **Extract the balanced object** ([`extract.py`](app/notifier/guardrails/extract.py)): brace matching that
    ignores braces inside quoted strings; an unclosed object is taken to the end of the text.
@@ -212,20 +214,32 @@ returns one of:
    quotes, trailing garbage (e.g. ` ...`), unterminated string/brackets and dangling keys, single quotes,
    bare keys, trailing commas; `ast.literal_eval` last for Python-style literals. A clean object is never
    rewritten.
-5. **LLM error object**: `{"error": ...}` becomes `Reject(<snake_case code>)`.
+5. **LLM error object**: `{"error": ...}` becomes `Reject(<snake_case code>)`, unless the input contradicts
+   it. The recipient codes are cross-checked against the deterministic scan of the input (step 7):
+   `missing_recipient` when the input addresses exactly one recipient, or `multiple_recipients` when no
+   channel has more than one addressed recipient, becomes `Retry(error_contradicts_input)`.
+   `channel_mismatch`, `missing_message` and unknown codes cannot be checked cheaply and stay `Reject`.
 6. **Normalize keys and values** ([`normalize.py`](app/notifier/guardrails/normalize.py)): case-insensitive
    aliases (`Recipient`, `destination`, `body`, `text`, `channel`, `method`, Spanish variants...), extra keys
    dropped, one level of nesting unwrapped, channel synonyms (`mail`, `correo`, `text`, `movil`...) mapped,
    integers coerced to strings.
-7. **Recipient policy** ([`validate.py`](app/notifier/guardrails/validate.py)): recipients are found in the
-   *user input*. More than one distinct recipient **of the resolved channel** is `Reject(multiple_recipients)`.
-   Candidates of the other channel are message content (an order number in an email request).
+7. **Recipient policy** ([`candidates.py`](app/notifier/guardrails/candidates.py),
+   [`validate.py`](app/notifier/guardrails/validate.py)): recipients are found in the *user input*. A digit
+   run is read whole, so a card number such as `4111 1111 1111 1111` yields no phone at all (numbers written
+   side by side, `600111222 699888777`, are still two). A candidate is **addressed** when it is an email, the
+   resolved `to`, a phone preceded in the same sentence (within 25 characters) by a recipient cue (`al`, `a`,
+   `para`, `número`, `tel`, `teléfono`, `móvil`, `celular`, `sms`, `whatsapp`, `phone`, `number`, `to`), or a
+   phone listed right after another addressed candidate (`al 600111222 y 699888777`). More than one distinct
+   addressed recipient **of the resolved channel** is `Reject(multiple_recipients)`. Phones without a cue
+   (`SMS al 600111222: tu pedido 123456789 está listo`) and candidates of the other channel are message
+   content.
 8. **Hybrid fill**: a missing `type` is inferred from the format of `to`; a missing `to` is taken from the
-   input only when the input contains exactly one candidate (otherwise `Retry`).
+   input only when the input addresses exactly one candidate (otherwise `Retry`).
 9. **Pydantic validation** (`NotificationPayload`): email or phone (9-15 digits, normalized to `+` and
    digits), non-empty message of at most 1000 characters, `type` consistent with `to`.
    `channel_mismatch` and `message_too_long` are `Reject`; an empty message or invalid recipient is `Retry`.
-10. **Grounding**: the final `to` must be one of the recipients literally present in the input (emails
+10. **Grounding**: the final `to` must be one of the recipients literally present in the input, addressed or
+    not (emails
     compared case-insensitively; a phone with an international prefix matches the same digits without it).
     Otherwise `Retry(ungrounded_recipient)`. This is what blocks hallucinated or injected addresses.
 
@@ -270,7 +284,7 @@ in a row is 0.1%, which matches the load-test result below.
 | Provider answer | Handling |
 |---|---|
 | `2xx` | `sent`; `provider_id` stored. Any 2xx counts, since re-sending would duplicate. |
-| `429` | Rescheduled after 1-2 s (random) **without consuming an attempt**; the limiter makes this rare. |
+| `429` | Rescheduled after 1-2 s (random) **without consuming an attempt**; the limiter makes this rare. After `NOTIFY_MAX_RATE_LIMITED` reschedules (default 200, counted in `rate_limited_count`) the request is `failed` with `rate_limited`, so a provider that answers 429 forever cannot hold a request indefinitely. |
 | `408`, `5xx`, timeout, network error | Retried with full-jitter exponential backoff (`base 0.5 s`, `cap 30 s`), up to **5 attempts** in total, then `failed`. |
 | Other `4xx` | Permanent: `failed` at once. |
 
@@ -353,11 +367,15 @@ priority-based scheduling (the provider accepts a `priority` parameter) so urgen
 ## Edge cases and decisions
 
 - **No recipient / ambiguous input.** "I cannot identify the destination" is a `Reject` after one call. If the
-  model returns JSON without `to`, the recipient is filled from the input only when exactly one candidate
-  exists; never guessed.
-- **Multiple recipients.** Two emails in an email request, or two phones in an SMS request, are
-  `multiple_recipients` (fail-closed; the service never picks one). A 9-digit order number inside an email
-  request is not a recipient: only candidates of the resolved channel are counted.
+  model returns JSON without `to`, the recipient is filled from the input only when exactly one addressed
+  candidate exists; never guessed. An `{"error": "missing_recipient"}` for an input that clearly addresses
+  one recipient is retried rather than trusted.
+- **Multiple recipients.** Two emails in an email request, or two addressed phones in an SMS request, are
+  `multiple_recipients` (fail-closed; the service never picks one). A 9-digit order number is not a recipient,
+  in an email request (other channel) and in an SMS request (no recipient cue before it). A phone introduced
+  as "mi número es 699888777" next to another addressed phone is rejected: `número` is a cue, and a second
+  number presented as a phone number is ambiguous rather than content. If the model picks the uncued order
+  number as `to`, it becomes addressed too and the request is rejected rather than sent to it.
 - **Email vs SMS mismatch.** "Manda un SMS a ana@x.com" yields `type: sms` with an email recipient, which is
   `Reject(channel_mismatch)` rather than a silent channel switch. A missing `type` is inferred from `to`.
 - **Prompt injection.** Blocked: any recipient that is not literally in the input (grounding), and one
@@ -373,6 +391,12 @@ priority-based scheduling (the provider accepts a `priority` parameter) so urgen
 - **Known gaps.**
   - The same phone written with and without a country code (`600111222` and `+34600111222`) is counted as
     two phones, so such a request is rejected as `multiple_recipients` (fail-closed, not a wrong send).
+  - The recipient cue is a lexical heuristic. A short cue such as `a` within 25 characters of a content
+    number ("SMS al 600111222: llega a las 10, pedido 123456789") makes that number addressed, so the
+    request is rejected (fail-closed). A run of more than 15 digits is read as a phone list only when every
+    space-separated group is a full phone, so `600 111 222 699 888 777` yields no candidate at all.
+  - A plain-text inability ("I was unable to identify the destination") is not cross-checked against the
+    input the way an `{"error": ...}` object is.
   - Message fidelity is not checked against the input. The mock itself shows why this would be hard: for
     "Recordatorio por teléfono al 699888777: cita a las 10:00" it takes the text after the last `:` and
     returns `"00"`.
@@ -397,19 +421,19 @@ priority-based scheduling (the provider accepts a `priority` parameter) so urgen
 
 ## Testing
 
-553 tests, all offline, ~2 s. `pytest`, `ruff check .` and `mypy --strict app` are clean.
+613 tests, all offline, ~2 s. `pytest`, `ruff check .` and `mypy --strict app` are clean.
 
 | Area | Tests |
 |---|---|
-| Guardrails: pipeline end-to-end | 115 |
-| Guardrails: normalize / candidates / repair / extract / classify | 46 / 33 / 29 / 22 / 20 |
+| Guardrails: pipeline end-to-end | 138 |
+| Guardrails: normalize / candidates / repair / extract / classify | 46 / 60 / 29 / 22 / 23 |
 | Guardrails: corpus and fuzz | 3 |
 | Prompt (rules, examples replayed through the guardrails) | 47 |
 | Models and validation | 53 |
 | AI client / notify client | 28 / 20 |
-| API (full app over ASGI with a fake provider) | 27 |
-| Config | 23 |
-| Orchestrator / extractor | 19 / 18 |
+| API (full app over ASGI with a fake provider) | 28 |
+| Config | 25 |
+| Orchestrator / extractor | 22 / 19 |
 | State machine / logging / rate limiter / retry / repository / smoke | 15 / 10 / 9 / 9 / 5 / 2 |
 
 Notable tests:
@@ -420,7 +444,7 @@ Notable tests:
   `Retry(refusal)`, with a refusal rate within 8-14%. A second test asserts the fixture shapes are exactly
   the set the generator can produce, so a change in the mock breaks the build.
 - **Fuzz**: 3,000 random strings, mutated mock outputs and invalid UTF-8; the guardrails never raise and never
-  return a payload whose recipient is ungrounded or ambiguous for its channel.
+  return a payload whose recipient is ungrounded or has a second addressed recipient of its channel.
 - **Integration coverage**: `tests/test_api.py` builds the real app through `create_app()` and runs the whole
   pipeline (repository, orchestrator, extractor, guardrails, limiter, clients) over ASGI, with only the HTTP
   transport to the provider replaced by an in-process fake. Live end-to-end coverage against the
