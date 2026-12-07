@@ -93,8 +93,16 @@ async def test_deterministic_inability_fails_without_retrying() -> None:
 
 async def test_an_error_object_from_the_llm_fails_without_retrying() -> None:
     ai = ScriptedAI(['{"error": "multiple_recipients"}', VALID])
-    result = await _extractor(ai).extract("r1", EMAIL_INPUT)
+    result = await _extractor(ai).extract("r1", "Escribe a ana@x.com y a luis@y.com: hola")
     assert result == ExtractionFailed("multiple_recipients", 1, retryable_exhausted=False)
+
+
+async def test_an_error_object_contradicted_by_the_input_is_retried() -> None:
+    ai = ScriptedAI(['{"error": "multiple_recipients"}', VALID])
+    result = await _extractor(ai).extract("r1", EMAIL_INPUT)
+
+    assert isinstance(result, ExtractionSucceeded)
+    assert result.attempts == 2
 
 
 async def test_attempts_are_capped_at_max_attempts() -> None:

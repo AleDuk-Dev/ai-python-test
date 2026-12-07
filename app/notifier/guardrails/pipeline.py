@@ -4,12 +4,16 @@ Stages, in order (each one a pure function in its own module):
 classify -> strip fences -> extract object -> parse/repair -> LLM error -> normalize -> validate.
 """
 
+from collections import Counter
+
+from notifier.guardrails.candidates import addressed_recipients
 from notifier.guardrails.classify import classify_raw_output
 from notifier.guardrails.extract import iter_json_objects, strip_code_fences
 from notifier.guardrails.normalize import error_code, normalize_fields
 from notifier.guardrails.repair import ParsedObject, parse_json_object
 from notifier.guardrails.results import GuardrailResult, Reject, Retry
 from notifier.guardrails.validate import validate_fields
+from notifier.models import channel_for
 
 
 def run_guardrails(raw: str, user_input: str) -> GuardrailResult:
@@ -40,7 +44,25 @@ def run_guardrails(raw: str, user_input: str) -> GuardrailResult:
 
     code = error_code(parsed.data)
     if code is not None:
-        return Reject(code)
+        return check_llm_error(code, user_input)
 
     fields = normalize_fields(parsed.data)
     return validate_fields(fields, user_input, (*repairs, *fields.repairs))
+
+
+def check_llm_error(code: str, user_input: str) -> Reject | Retry:
+    """Trust an LLM `{"error": code}` only when the input does not contradict it.
+
+    The recipient codes are cross-checked against the deterministic scan of the input: a
+    "missing" recipient the input clearly addresses, or "multiple" recipients where no channel
+    has more than one, is a wrong answer worth another call. The other codes cannot be checked
+    cheaply and are trusted.
+    """
+    addressed = addressed_recipients(user_input)
+    if code == "missing_recipient" and len(addressed) == 1:
+        return Retry("error_contradicts_input")
+    if code == "multiple_recipients":
+        per_channel = Counter(channel_for(candidate) for candidate in addressed)
+        if all(count <= 1 for count in per_channel.values()):
+            return Retry("error_contradicts_input")
+    return Reject(code)

@@ -46,14 +46,52 @@ def test_deterministic_inability_is_rejected() -> None:
 
 
 @pytest.mark.parametrize(
-    ("raw", "code"),
+    ("raw", "user_input", "code"),
     [
-        ('{"error": "missing_recipient"}', "missing_recipient"),
-        ('```json\n{"error": "multiple_recipients"}\n```', "multiple_recipients"),
+        ('{"error": "missing_recipient"}', "Recuérdale la cita", "missing_recipient"),
+        # A number without a recipient cue does not contradict a missing recipient.
+        ('{"error": "missing_recipient"}', "Tu pedido 123456789 está listo", "missing_recipient"),
+        (
+            '{"error": "missing_recipient"}',
+            "Email a ana@x.com o SMS al 600111222: hola",
+            "missing_recipient",
+        ),
+        (
+            '```json\n{"error": "multiple_recipients"}\n```',
+            "Escribe a ana@x.com y a luis@y.com diciendo hola",
+            "multiple_recipients",
+        ),
+        (
+            '{"error": "multiple_recipients"}',
+            "SMS al 600111222 y al 699888777: hola",
+            "multiple_recipients",
+        ),
+        # Codes that cannot be checked cheaply against the input are trusted.
+        ('{"error": "channel_mismatch"}', EMAIL_INPUT, "channel_mismatch"),
+        ('{"error": "missing_message"}', EMAIL_INPUT, "missing_message"),
+        ('{"error": "Something Else"}', EMAIL_INPUT, "something_else"),
     ],
 )
-def test_llm_error_objects_are_rejected(raw: str, code: str) -> None:
-    assert run_guardrails(raw, EMAIL_INPUT) == Reject(code)
+def test_llm_error_objects_are_rejected(raw: str, user_input: str, code: str) -> None:
+    assert run_guardrails(raw, user_input) == Reject(code)
+
+
+@pytest.mark.parametrize(
+    ("raw", "user_input"),
+    [
+        # The input addresses exactly one recipient: it is not missing.
+        ('{"error": "missing_recipient"}', EMAIL_INPUT),
+        ('{"error": "missing_recipient"}', PHONE_INPUT),
+        ('{"error": "missing_recipient"}', "SMS al 600111222: tu pedido 123456789 está listo"),
+        # No channel has more than one addressed recipient.
+        ('{"error": "multiple_recipients"}', EMAIL_INPUT),
+        ('{"error": "multiple_recipients"}', "SMS al 600111222: tu pedido 123456789 está listo"),
+        ('{"error": "multiple_recipients"}', "Email a ana@x.com o SMS al 600111222: hola"),
+        ('{"error": "multiple_recipients"}', "Recuérdale la cita"),
+    ],
+)
+def test_llm_errors_contradicted_by_the_input_are_retried(raw: str, user_input: str) -> None:
+    assert run_guardrails(raw, user_input) == Retry("error_contradicts_input")
 
 
 # --- dirty outputs ----------------------------------------------------------
