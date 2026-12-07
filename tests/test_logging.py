@@ -123,3 +123,10 @@ def test_configure_logging_routes_uvicorn_loggers_through_root() -> None:
 
     assert uvicorn_error.handlers == []
     assert uvicorn_error.propagate is True
+
+
+@pytest.mark.usefixtures("restore_root")
+def test_configure_logging_quiets_per_request_http_client_logs() -> None:
+    configure_logging("DEBUG")
+
+    assert logging.getLogger("httpx").getEffectiveLevel() == logging.WARNING

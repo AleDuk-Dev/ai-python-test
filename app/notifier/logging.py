@@ -57,3 +57,5 @@ def configure_logging(level: str) -> None:
         uvicorn_logger = logging.getLogger(name)
         uvicorn_logger.handlers.clear()
         uvicorn_logger.propagate = True
+    # httpx logs every outbound call at INFO; the pipeline already logs each outcome.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
