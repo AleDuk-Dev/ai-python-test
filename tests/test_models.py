@@ -203,3 +203,13 @@ def test_response_schemas_serialize() -> None:
         "id": "abc",
         "status": "sent",
     }
+
+
+def test_create_request_strips_control_characters_but_keeps_newlines_and_tabs() -> None:
+    body = CreateRequestIn.model_validate({"user_input": "Manda\x00 un\x1b mail\r\na\tx@y.com\x7f"})
+    assert body.user_input == "Manda un mail\na\tx@y.com"
+
+
+def test_create_request_with_only_control_characters_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        CreateRequestIn.model_validate({"user_input": "\x00\x01\x1b"})

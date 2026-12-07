@@ -16,6 +16,8 @@ MAX_PHONE_DIGITS = 15
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 # Optional leading '+', then digits and common separators only.
 _PHONE_RE = re.compile(r"\+?[\d\s().-]+")
+# C0/C1 control characters and DEL, except tab and newline.
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
 class Status(StrEnum):
@@ -60,6 +62,11 @@ def normalize_phone(value: str) -> str | None:
     if not MIN_PHONE_DIGITS <= len(digits) <= MAX_PHONE_DIGITS:
         return None
     return ("+" if candidate.startswith("+") else "") + digits
+
+
+def strip_control_chars(value: str) -> str:
+    """Remove control characters (keeping newlines and tabs) from untrusted text."""
+    return _CONTROL_RE.sub("", value)
 
 
 def channel_for(to: str) -> Channel | None:
@@ -134,6 +141,12 @@ class CreateRequestIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     user_input: str = Field(min_length=1, max_length=MAX_USER_INPUT_LENGTH)
+
+    @field_validator("user_input", mode="before")
+    @classmethod
+    def _sanitize(cls, value: object) -> object:
+        # Runs before stripping and length checks, so control-only input ends up empty.
+        return strip_control_chars(value) if isinstance(value, str) else value
 
 
 class CreateRequestOut(BaseModel):
