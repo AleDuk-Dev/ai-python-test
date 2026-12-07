@@ -11,7 +11,7 @@ import pytest
 from fixtures.llm_outputs import K6_PROMPTS, OUTPUT_SHAPES, mock_extraction
 from notifier.guardrails import Reject, Retry, Valid, run_guardrails
 from notifier.guardrails.candidates import canonical_recipient, find_recipients, ground_recipient
-from notifier.models import Channel
+from notifier.models import Channel, channel_for
 
 RESPONSES_PATH = Path(__file__).resolve().parents[1] / "provider" / "responses.py"
 CORPUS_SIZE = 2000
@@ -72,6 +72,7 @@ _ALPHABET = _JSONISH * 4 + string.ascii_letters + string.digits + "@.-+_ñé🎉
 _FUZZ_INPUTS = (
     *K6_PROMPTS,
     "Escribe a ana@x.com y a luis@y.com",
+    "Envía un email a marta@app.com: tu pedido 123456789 ha salido",
     "Sin destinatario",
     "",
 )
@@ -120,5 +121,6 @@ def test_guardrails_never_raise_and_never_return_an_ungrounded_payload() -> None
         assert isinstance(result, Valid | Retry | Reject), (raw, result)
         if isinstance(result, Valid):
             candidates = find_recipients(user_input)
-            assert len(candidates) == 1, (raw, user_input)
+            same_channel = [c for c in candidates if channel_for(c) is result.payload.type]
+            assert len(same_channel) == 1, (raw, user_input)
             assert ground_recipient(result.payload.to, candidates) == result.payload.to
