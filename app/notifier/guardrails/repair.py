@@ -10,6 +10,7 @@ cannot be recovered yields None.
 import ast
 import json
 import re
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -207,7 +208,9 @@ def _loads(text: str) -> dict[str, Any] | None:
 
 def _literal_eval(text: str) -> dict[str, Any] | None:
     try:
-        value = ast.literal_eval(text.strip())
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)  # e.g. invalid escape sequences
+            value = ast.literal_eval(text.strip())
     except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
         return None
     if not isinstance(value, dict):
