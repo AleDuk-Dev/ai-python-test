@@ -319,25 +319,25 @@ create, process, then read the status after 0.5 s), against a clean InfluxDB.
 
 | Metric | Value |
 |---|---|
-| HTTP requests | 8,238 |
+| HTTP requests | 8,241 |
 | Failed requests | 0.00% |
-| Checks | 19,222 / 19,222 passed |
-| `http_req_duration` (all endpoints) | avg 1.22 ms, p95 2.76 ms |
+| Checks | 19,229 / 19,229 passed |
+| `http_req_duration` (all endpoints) | avg 1.11 ms, p95 2.50 ms |
 
 **Scorecard** ([`k6-dashboard.json`](platform/grafana/provisioning/dashboards/k6-dashboard.json))
 
 | Panel | Value | Verdict |
 |---|---|---|
 | Availability | 100% | ALTA |
-| `/process` mean latency | 1.05 ms | RÁPIDA (threshold 400 ms) |
-| `/process` p95 / p99 | 2.65 ms / 4.47 ms | |
-| Extract calls / `/process` calls | 3,076 / 2,746 = **1.12** | green (< 1.5) |
+| `/process` mean latency | 0.96 ms | RÁPIDA (threshold 400 ms) |
+| `/process` p95 / p99 | 2.27 ms / 3.29 ms | |
+| Extract calls / `/process` calls | 3,061 / 2,747 = **1.11** | green (< 1.5) |
 
 **Pipeline outcome** (from the service's JSON logs)
 
-- 2,743 of 2,746 extractions valid (99.9%).
-- 3,076 extract calls in total, matching the dashboard counter: 2,743 valid answers and 333 refusals.
-  That is 330 calls beyond the first one per request; 3 requests failed after three consecutive refusals.
+- 2,743 of 2,747 extractions valid (99.9%).
+- 3,061 extract calls in total, matching the dashboard counter: 2,743 valid answers and 318 refusals.
+  That is 314 calls beyond the first one per request; 4 requests failed after three consecutive refusals.
 - 0 `ERROR` log lines.
 
 **The real bottleneck is notify.** The provider admits 50 notifications per 10 s and the service runs at 45
