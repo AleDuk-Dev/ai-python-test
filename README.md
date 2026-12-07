@@ -322,11 +322,9 @@ create, process, then read the status after 0.5 s), against a clean InfluxDB.
 **Pipeline outcome** (from the service's JSON logs)
 
 - 2,743 of 2,746 extractions valid (99.9%).
-- 333 extra extract calls, all refusal retries; 3 requests failed after three consecutive refusals.
+- 3,076 extract calls in total, matching the dashboard counter: 2,743 valid answers and 333 refusals.
+  That is 330 calls beyond the first one per request; 3 requests failed after three consecutive refusals.
 - 0 `ERROR` log lines.
-
-The extract counter on the dashboard (3,076) and the attempt logs (2,746 + 333 = 3,079) differ by 3 calls,
-consistent with the counter being read while the last extractions were still in flight (see below).
 
 **The real bottleneck is notify.** The provider admits 50 notifications per 10 s and the service runs at 45
 per 10 s, so the ~2,700 notifications accepted during the 40 s test take about **10 minutes** to drain. The
