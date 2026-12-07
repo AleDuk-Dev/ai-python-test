@@ -28,6 +28,7 @@ class Settings:
     notify_rate_limit: int = 45
     notify_rate_window: float = 10.0
     notify_max_attempts: int = 5
+    notify_max_rate_limited: int = 200
     backoff_base: float = 0.5
     backoff_cap: float = 30.0
     rate_limited_delay_min: float = 1.0

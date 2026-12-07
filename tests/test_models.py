@@ -147,6 +147,7 @@ def test_new_record_defaults() -> None:
     assert r.enqueued is False
     assert r.extraction_attempts == 0
     assert r.delivery_attempts == 0
+    assert r.rate_limited_count == 0
     assert r.payload is None
     assert r.provider_id is None
     assert r.last_error is None

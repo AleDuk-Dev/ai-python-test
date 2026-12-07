@@ -127,6 +127,7 @@ class RequestRecord:
     enqueued: bool = False
     extraction_attempts: int = 0
     delivery_attempts: int = 0
+    rate_limited_count: int = 0
     payload: NotificationPayload | None = None
     provider_id: str | None = None
     last_error: str | None = None

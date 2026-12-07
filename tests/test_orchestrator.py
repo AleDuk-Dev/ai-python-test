@@ -91,6 +91,7 @@ def build(
     extraction_concurrency: int = 8,
     dispatch_workers: int = 2,
     notify_max_attempts: int = 5,
+    notify_max_rate_limited: int = 200,
     backoff: Callable[[int], float] = lambda attempt: 0.0,
 ) -> Orchestrator:
     return Orchestrator(
@@ -101,6 +102,7 @@ def build(
         extraction_concurrency=extraction_concurrency,
         dispatch_workers=dispatch_workers,
         notify_max_attempts=notify_max_attempts,
+        notify_max_rate_limited=notify_max_rate_limited,
         backoff=backoff,
         rate_limited_delay=lambda: 0.0,
     )
@@ -287,8 +289,45 @@ async def test_rate_limited_does_not_consume_attempts(
     record = await wait_for_status(repo, id, Status.SENT)
 
     assert record.delivery_attempts == 0
+    assert record.rate_limited_count == 10
     assert len(notifier.calls) == 11
     assert limiter.acquired == 11
+
+
+async def test_rate_limited_up_to_the_cap_still_ends_sent(
+    repo: InMemoryRepository, make: Factory
+) -> None:
+    notifier = FakeNotifier([RateLimited()] * 4 + [Delivered("p-1")])
+    orchestrator = make(FakeExtractor(), notifier, notify_max_rate_limited=4)
+    id = await submit(repo, orchestrator)
+
+    record = await wait_for_status(repo, id, Status.SENT)
+
+    assert record.delivery_attempts == 0
+    assert record.rate_limited_count == 4
+    assert len(notifier.calls) == 5
+
+
+async def test_persistent_rate_limiting_ends_failed(
+    repo: InMemoryRepository, make: Factory
+) -> None:
+    notifier = FakeNotifier([RateLimited()] * 5 + [Delivered("p-1")])
+    orchestrator = make(FakeExtractor(), notifier, notify_max_rate_limited=4)
+    id = await submit(repo, orchestrator)
+
+    record = await wait_for_status(repo, id, Status.FAILED)
+
+    assert record.last_error == "rate_limited"
+    assert record.stage == Stage.DONE
+    assert record.enqueued is False
+    assert record.delivery_attempts == 0
+    assert record.rate_limited_count == 4
+    assert len(notifier.calls) == 5
+
+
+def test_rejects_a_non_positive_rate_limited_cap(repo: InMemoryRepository) -> None:
+    with pytest.raises(ValueError, match="notify_max_rate_limited"):
+        build(repo, notify_max_rate_limited=0)
 
 
 async def test_retryable_then_delivered_ends_sent(repo: InMemoryRepository, make: Factory) -> None:

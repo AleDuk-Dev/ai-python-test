@@ -50,6 +50,7 @@ def create_app(
             extraction_concurrency=settings.extraction_concurrency,
             dispatch_workers=settings.dispatch_workers,
             notify_max_attempts=settings.notify_max_attempts,
+            notify_max_rate_limited=settings.notify_max_rate_limited,
             backoff=partial(backoff_delay, base=settings.backoff_base, cap=settings.backoff_cap),
             rate_limited_delay=partial(
                 rate_limited_delay,

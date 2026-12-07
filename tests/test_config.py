@@ -15,6 +15,7 @@ def test_defaults() -> None:
     assert s.dispatch_workers == 4
     assert (s.notify_rate_limit, s.notify_rate_window) == (45, 10.0)
     assert s.notify_max_attempts == 5
+    assert s.notify_max_rate_limited == 200
     assert (s.backoff_base, s.backoff_cap) == (0.5, 30.0)
     assert (s.rate_limited_delay_min, s.rate_limited_delay_max) == (1.0, 2.0)
     assert s.log_level == "INFO"
@@ -36,6 +37,10 @@ def test_from_env_overrides_defaults() -> None:
     assert s.notify_rate_limit == 45
 
 
+def test_rate_limited_cap_is_read_from_the_environment() -> None:
+    assert Settings.from_env({"NOTIFY_MAX_RATE_LIMITED": "7"}).notify_max_rate_limited == 7
+
+
 def test_ignores_unrelated_variables() -> None:
     assert Settings.from_env({"PATH": "/usr/bin"}) == Settings()
 
@@ -52,6 +57,7 @@ def test_unparseable_value_names_variable() -> None:
         {"EXTRACTION_CONCURRENCY": "-1"},
         {"NOTIFY_RATE_LIMIT": "0"},
         {"NOTIFY_MAX_ATTEMPTS": "0"},
+        {"NOTIFY_MAX_RATE_LIMITED": "0"},
         {"EXTRACTION_MAX_ATTEMPTS": "0"},
         {"HTTP_MAX_CONNECTIONS": "0"},
         {"NOTIFY_RATE_WINDOW": "0"},

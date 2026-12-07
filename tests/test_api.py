@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -238,6 +239,33 @@ async def test_input_without_destination_ends_failed(
     again = await client.post(f"/v1/requests/{id}/process")
     assert again.status_code == 200
     assert again.json() == {"id": id, "status": "failed"}
+
+
+async def test_persistent_429_fails_after_the_configured_cap(provider: FakeProvider) -> None:
+    async def always_429(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/notify":
+            provider.notify_calls += 1
+            return httpx.Response(429)
+        return await provider(request)
+
+    settings = dataclasses.replace(SETTINGS, notify_max_rate_limited=3)
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    app = create_app(settings, transport=httpx.MockTransport(always_429))
+    try:
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)  # type: ignore[arg-type]
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                id = await create(client)
+                await client.post(f"/v1/requests/{id}/process")
+                record = await wait_for_status(repo_of(app), id, Status.FAILED)
+    finally:
+        root.handlers[:] = handlers
+        root.setLevel(level)
+
+    assert record.last_error == "rate_limited"
+    assert record.rate_limited_count == 3
+    assert provider.notify_calls == 4
 
 
 async def test_process_is_idempotent_under_concurrency(

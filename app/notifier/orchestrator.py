@@ -25,6 +25,7 @@ from notifier.state import TERMINAL, transition
 logger = logging.getLogger(__name__)
 
 INTERNAL_ERROR = "internal_error"
+RATE_LIMITED = "rate_limited"
 
 
 class PayloadExtractor(Protocol):
@@ -50,6 +51,7 @@ class Orchestrator:
         extraction_concurrency: int,
         dispatch_workers: int,
         notify_max_attempts: int,
+        notify_max_rate_limited: int,
         backoff: Callable[[int], float],
         rate_limited_delay: Callable[[], float],
     ) -> None:
@@ -59,12 +61,15 @@ class Orchestrator:
             raise ValueError("dispatch_workers must be >= 1")
         if notify_max_attempts < 1:
             raise ValueError("notify_max_attempts must be >= 1")
+        if notify_max_rate_limited < 1:
+            raise ValueError("notify_max_rate_limited must be >= 1")
         self._repo = repo
         self._extractor = extractor
         self._notifier = notifier
         self._limiter = limiter
         self._dispatch_workers = dispatch_workers
         self._max_attempts = notify_max_attempts
+        self._max_rate_limited = notify_max_rate_limited
         self._backoff = backoff
         self._rate_limited_delay = rate_limited_delay
         self._semaphore = asyncio.Semaphore(extraction_concurrency)
@@ -197,6 +202,12 @@ class Orchestrator:
                 await self._repo.save(record)
                 _log(record, "sent", attempt=record.delivery_attempts + 1)
             case RateLimited():
+                # A 429 is not the request's fault and does not consume an attempt, but a
+                # provider that keeps answering 429 must not hold the request forever.
+                if record.rate_limited_count >= self._max_rate_limited:
+                    await self._fail(record, RATE_LIMITED, attempt=record.delivery_attempts + 1)
+                    return
+                record.rate_limited_count += 1
                 transition(record, Status.QUEUED)
                 record.stage = Stage.AWAITING_DISPATCH
                 await self._repo.save(record)
