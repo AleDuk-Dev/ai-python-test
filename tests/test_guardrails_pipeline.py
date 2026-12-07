@@ -191,9 +191,74 @@ def test_an_email_inside_an_sms_request_is_not_a_second_recipient() -> None:
     assert _valid(run_guardrails(raw, user_input)).payload.to == "600111222"
 
 
-def test_missing_recipient_is_not_filled_when_the_input_has_several_candidates() -> None:
-    raw = '{"message": "tu pedido ha salido", "type": "email"}'
-    user_input = "Envía un email a ana@x.com: tu pedido 123456789 ha salido"
+@pytest.mark.parametrize(
+    "user_input",
+    [
+        "SMS al 600111222: tu pedido 123456789 está listo",
+        "Avisa por SMS al 600111222 de que el pedido 123456789 ya salió",
+    ],
+)
+def test_a_number_in_the_content_of_an_sms_is_not_a_second_recipient(user_input: str) -> None:
+    raw = '{"to": "600111222", "message": "tu pedido 123456789 está listo", "type": "sms"}'
+    valid = _valid(run_guardrails(raw, user_input))
+    assert valid.payload.to == "600111222"
+    assert valid.payload.type is Channel.SMS
+
+
+@pytest.mark.parametrize(
+    "user_input",
+    [
+        "SMS al 600111222 y al 600333444",
+        "SMS al 600111222 y 600333444: hola",
+        # "número" introduces a phone: ambiguous, so it is never guessed.
+        "manda un sms al 600111222, mi número es 600333444",
+    ],
+)
+def test_several_addressed_phones_are_rejected(user_input: str) -> None:
+    raw = '{"to": "600111222", "message": "hola", "type": "sms"}'
+    assert run_guardrails(raw, user_input) == Reject("multiple_recipients")
+
+
+def test_the_llm_picking_a_content_number_makes_two_recipients() -> None:
+    raw = '{"to": "123456789", "message": "tu pedido está listo", "type": "sms"}'
+    user_input = "SMS al 600111222: tu pedido 123456789 está listo"
+    assert run_guardrails(raw, user_input) == Reject("multiple_recipients")
+
+
+def test_a_card_number_is_not_a_phone() -> None:
+    raw = '{"to": "4111 1111 1111", "message": "pago recibido", "type": "sms"}'
+    user_input = "SMS al 600111222: pago con la tarjeta 4111 1111 1111 1111 recibido"
+    assert run_guardrails(raw, user_input) == Retry("ungrounded_recipient")
+
+
+@pytest.mark.parametrize(
+    ("user_input", "expected_to"),
+    [
+        ("Envía un email a ana@x.com: tu pedido 123456789 ha salido", "ana@x.com"),
+        ("SMS al 600111222: tu pedido 123456789 está listo", "600111222"),
+    ],
+)
+def test_missing_recipient_is_filled_from_the_single_addressed_candidate(
+    user_input: str, expected_to: str
+) -> None:
+    raw = '{"message": "tu pedido ha salido"}'
+    valid = _valid(run_guardrails(raw, user_input))
+    assert valid.payload.to == expected_to
+    assert "to_from_input" in valid.repairs
+
+
+@pytest.mark.parametrize(
+    "user_input",
+    [
+        "Email a ana@x.com o SMS al 600111222: hola",
+        # No cue: the number may be content, so it is never used to fill the gap.
+        "Recuérdale la cita 600111222",
+    ],
+)
+def test_missing_recipient_is_not_filled_without_a_single_addressed_candidate(
+    user_input: str,
+) -> None:
+    raw = '{"message": "hola"}'
     assert run_guardrails(raw, user_input) == Retry("missing_recipient_field")
 
 

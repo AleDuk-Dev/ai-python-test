@@ -2,7 +2,12 @@
 
 from pydantic import ValidationError
 
-from notifier.guardrails.candidates import canonical_recipient, find_recipients, ground_recipient
+from notifier.guardrails.candidates import (
+    addressed_recipients,
+    canonical_recipient,
+    find_recipients,
+    ground_recipient,
+)
 from notifier.guardrails.normalize import NormalizedFields
 from notifier.guardrails.results import GuardrailResult, Reject, Retry, Valid
 from notifier.models import Channel, NotificationPayload, channel_for
@@ -22,31 +27,37 @@ def validate_fields(
 ) -> GuardrailResult:
     """Turn normalized fields into a payload the user input actually asked for.
 
-    - More than one distinct recipient of the resolved channel (two emails for an email,
-      two phones for an SMS) is ambiguous: rejected, never guessed. Candidates of the other
-      channel are message content, e.g. an order number inside an email.
-    - A missing `to` is taken from the input only when it names exactly one recipient.
+    - More than one distinct addressed recipient of the resolved channel (two emails for an
+      email, two phones for an SMS) is ambiguous: rejected, never guessed. The resolved `to`
+      always counts as addressed. Numbers without a recipient cue ("tu pedido 123456789") and
+      candidates of the other channel are message content.
+    - A missing `to` is taken from the input only when it addresses exactly one recipient.
     - A missing `type` is inferred from the format of `to`; a contradictory one is rejected.
     - The final `to` must be one of the input's recipients (grounding), which blocks
       hallucinated or injected addresses.
     """
     applied = list(repairs)
     candidates = find_recipients(user_input)
+    addressed = addressed_recipients(user_input)
 
     to = fields.to
     if to is None:
-        if fields.type is not None and _count_of_channel(candidates, fields.type) > 1:
+        if fields.type is not None and _count_of_channel(addressed, fields.type) > 1:
             return Reject("multiple_recipients")
-        if len(candidates) != 1:
+        if len(addressed) != 1:
             return Retry("missing_recipient_field")
-        to = candidates[0]
+        to = addressed[0]
         applied.append("to_from_input")
 
     recipient = canonical_recipient(to)
     recipient_channel = channel_for(recipient) if recipient is not None else None
     if recipient is None or recipient_channel is None:
         return Retry("invalid_recipient")
-    if _count_of_channel(candidates, recipient_channel) > 1:
+    same_channel = {c for c in addressed if channel_for(c) is recipient_channel}
+    resolved = ground_recipient(recipient, candidates)
+    if resolved is not None:
+        same_channel.add(resolved)
+    if len(same_channel) > 1:
         return Reject("multiple_recipients")
     if fields.message is None:
         return Retry("missing_message_field")
