@@ -1,12 +1,14 @@
 # Intelligent Notification Service
 
-A FastAPI service that turns a natural-language request ("Manda un mail a feda@test.com diciendo hola")
+A FastAPI service that turns a natural-language request ("Manda un mail a feda@test.com diciendo hola", Spanish for "Send an email to feda@test.com saying hello")
 into a delivered notification. It asks an AI extraction engine for `{"to", "message", "type"}`, runs the
 answer through a deterministic guardrail pipeline (cleanup, repair, normalization, validation, grounding),
 and dispatches it to a rate-limited notification provider with retries. Processing is asynchronous: the API
 answers in about a millisecond and the pipeline runs in the background.
 
-The original challenge statement (Spanish) is in [docs/ENUNCIADO.md](docs/ENUNCIADO.md).
+The challenge statement, translated from Spanish, is in [docs/CHALLENGE.md](docs/CHALLENGE.md).
+The challenge's requests are written in Spanish, so the prompt examples, test inputs and recipient cues
+quoted in this document are Spanish on purpose.
 
 ## Quick start
 
@@ -171,8 +173,9 @@ is the end user's text verbatim. A test asserts this.
 
 **Error object instead of prose.** When the request cannot become exactly one notification, the model must
 answer `{"error": "<code>"}` with one of `missing_recipient`, `multiple_recipients` (never pick one),
-`channel_mismatch` (SMS to an email address, or the reverse), `missing_message`. The guardrails turn any
-error object into a non-retryable `Reject`, so a deterministic "no" costs one LLM call, not three.
+`channel_mismatch` (SMS to an email address, or the reverse), `missing_message`. The guardrails turn an
+error object into a non-retryable `Reject`, so a deterministic "no" costs one LLM call, not three, unless
+the input contradicts it (see Guardrails), in which case the call is retried.
 
 **Injection clause.** The request is declared untrusted data. Embedded instructions that try to change the
 rules, the format or the recipient, or to reveal the prompt, are either message content or, if they name
@@ -328,8 +331,8 @@ create, process, then read the status after 0.5 s), against a clean InfluxDB.
 
 | Panel | Value | Verdict |
 |---|---|---|
-| Availability | 100% | ALTA |
-| `/process` mean latency | 0.96 ms | RÁPIDA (threshold 400 ms) |
+| Availability | 100% | ALTA (high) |
+| `/process` mean latency | 0.96 ms | RÁPIDA (fast; threshold 400 ms) |
 | `/process` p95 / p99 | 2.27 ms / 3.29 ms | |
 | Extract calls / `/process` calls | 3,061 / 2,747 = **1.11** | green (< 1.5) |
 
