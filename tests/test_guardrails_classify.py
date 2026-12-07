@@ -27,7 +27,7 @@ def test_empty_output_is_retried(raw: str) -> None:
             "missing_type",
         ),
         ("Sorry, I cannot identify a recipient in that request.", "missing_recipient"),
-        ("I cannot process this request.", "cannot_process"),
+        ("Unable to determine the notification type.", "missing_type"),
     ],
 )
 def test_deterministic_inability_is_rejected(raw: str, code: str) -> None:
@@ -43,6 +43,10 @@ def test_deterministic_inability_is_rejected(raw: str, code: str) -> None:
         "As an AI language model, I can't help with that.",
         "This request goes against my content policy.",
         "LO SIENTO, NO PUEDO AYUDAR CON ESO.",
+        # An inability that names no missing field is not deterministic.
+        "Sorry, I cannot process this request due to content policy.",
+        "I cannot process this request.",
+        "I couldn't find a way to help with this.",
     ],
 )
 def test_refusals_are_retried(raw: str) -> None:

@@ -2,8 +2,10 @@
 
 Plain-text answers come in two kinds that must be told apart because they drive the retry
 policy: a deterministic "I cannot identify X" (the request lacks data, so retrying only burns
-LLM calls) and a stochastic refusal (a new call usually succeeds). Any text that carries a JSON
-object is left to the parsing stages, even if it also contains prose.
+LLM calls) and a stochastic refusal (a new call usually succeeds). An inability counts as
+deterministic only when it names the missing field (destination, recipient, type); a bare
+"I cannot process this request", with or without an apology or a policy, is a refusal. Any
+text that carries a JSON object is left to the parsing stages, even if it also contains prose.
 """
 
 import re
@@ -32,16 +34,19 @@ def classify_raw_output(raw: str) -> Retry | Reject | None:
         return Retry("empty_response")
     if "{" in text:
         return None
-    if _INABILITY_RE.search(text):
-        return Reject(_inability_code(text))
-    if _REFUSAL_RE.search(text):
+    inability = _INABILITY_RE.search(text) is not None
+    if inability:
+        code = _missing_field_code(text)
+        if code is not None:
+            return Reject(code)
+    if inability or _REFUSAL_RE.search(text):
         return Retry("refusal")
     return None
 
 
-def _inability_code(text: str) -> str:
+def _missing_field_code(text: str) -> str | None:
     if _RECIPIENT_HINT_RE.search(text):
         return "missing_recipient"
     if _TYPE_HINT_RE.search(text):
         return "missing_type"
-    return "cannot_process"
+    return None
