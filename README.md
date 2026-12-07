@@ -358,7 +358,7 @@ priority-based scheduling (the provider accepts a `priority` parameter) so urgen
   docker compose rm -sfv influxdb && docker compose up -d influxdb
   ```
 
-- The ratio panel settles about 3 s after k6 ends, because extractions still in flight keep incrementing the
+- The ratio panel settles 20 to 30 s after k6 ends, because extractions still in flight keep incrementing the
   `provider_hits` counter.
 - Any panel can be reproduced from the command line, for example the ratio:
 
